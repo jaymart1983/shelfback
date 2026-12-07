@@ -12,23 +12,23 @@ CWA keeps its own ingest log, and that log preserves the original filename:
     cwa_import(id, timestamp, filename, original_backed_up)
     192 | 2026-09-09 15:53:35 | Surface Tension_ ..._B07SWR82MV | True
 
-Calibre records the same instant as books.timestamp. The two clocks differ by a
-constant offset (cwa_import is written in local time, books.timestamp in UTC),
-so the pairing is exact to the second once that offset is known. The offset is
-DERIVED here rather than hardcoded -- a hardcoded 6h would silently break at the
-next DST change, which is exactly how the Kindle sidecar timestamps went wrong.
+Calibre records the same instant as books.timestamp (UTC), while cwa_import is
+written in the container's local timezone (TZ, e.g. America/Denver). Each row's
+local timestamp is converted individually to UTC using zoneinfo so DST shifts
+(MDT <-> MST) pair accurately for both historical and new imports.
 
 Run repeatedly; it only writes identifiers that are missing.
 """
-import collections
 import datetime
 import os
 import re
 import sqlite3
-import sys
+import zipfile
+from zoneinfo import ZoneInfo
 
 LIBRARY = os.environ.get("CALIBRE_LIBRARY", "/calibre-library")
 CWA_DB = os.environ.get("CWA_DB", "/config/cwa.db")
+CONVERTED_DIR = os.environ.get("CONVERTED_DIR", "/config/processed_books/converted")
 # The ASIN may be followed by "_sample" before the end, as in
 # "..._B007UJPULS_sample". Requiring the end straight after the ASIN missed
 # those, which left such a book with no identifier at all -- and a book Calibre
@@ -53,10 +53,11 @@ def sync_key(filename, asin):
             break
     return base.replace("\t", " ").strip()
 # CWA's ingest log truncates long filenames at 142 characters, which cuts the
-# ASIN in half on books with long titles -- "_B0GG9LSG" instead of "B0GG9LSGVV",
-# and once as short as "_B0FQ". The books themselves are fine; only the log is
-# clipped. A fragment is still a unique prefix of a real ASIN, so match it
-# against the ASINs the Kindle actually reported and require exactly one hit.
+# ASIN in half (or off completely) on books with long titles -- "_B0GG9LSG"
+# instead of "B0GG9LSGVV", or no ASIN fragment at all. When a fragment remains,
+# match it against the ASINs the Kindle reported and require a unique hit; when
+# even the fragment is gone, inspect the converted .kfx-zip archive's entry
+# names (which preserve the untruncated Kindle filename and ASIN).
 PARTIAL_RE = re.compile(r"_(B[A-Z0-9]{1,9})$")
 MANIFEST = os.environ.get("ASIN_MANIFEST", "/tmp/asin-manifest.tsv")
 
@@ -74,21 +75,60 @@ def known_asins():
     return out
 
 
+def asin_from_archive(filename):
+    """Recover an ASIN from the matching .kfx-zip archive's internal entry names."""
+    if not filename or not os.path.isdir(CONVERTED_DIR):
+        return None
+    candidates = [os.path.join(CONVERTED_DIR, filename + ".kfx-zip")]
+    if not os.path.isfile(candidates[0]):
+        candidates = []
+    for path in candidates:
+        try:
+            with zipfile.ZipFile(path) as zf:
+                for name in zf.namelist():
+                    m = ASIN_RE.search(os.path.basename(name))
+                    if m:
+                        return m.group(1)
+        except (OSError, zipfile.BadZipFile):
+            pass
+    return None
+
+
 def asin_from(filename, known):
-    """Full ASIN if present, else a uniquely-resolvable truncated one."""
+    """Full ASIN if present, else a uniquely-resolvable truncated one or archive lookup."""
     m = ASIN_RE.search(filename or "")
     if m:
         return m.group(1)
     m = PARTIAL_RE.search(filename or "")
-    if not m or not known:
-        return None
-    frag = m.group(1)
-    if len(frag) < 4:          # too short to be distinctive
-        return None
-    hits = [a for a in known if a.startswith(frag)]
-    return hits[0] if len(hits) == 1 else None
+    if m and known:
+        frag = m.group(1)
+        if len(frag) >= 4:          # too short to be distinctive
+            hits = [a for a in known if a.startswith(frag)]
+            if len(hits) == 1:
+                return hits[0]
+    return asin_from_archive(filename)
 DRY = os.environ.get("DRY_RUN", "0") == "1"
 TOLERANCE = 2.0          # seconds; the pairing is normally exact
+
+
+def get_local_tz():
+    tz_name = os.environ.get("TZ")
+    if tz_name:
+        try:
+            return ZoneInfo(tz_name)
+        except Exception:
+            pass
+    return datetime.datetime.now().astimezone().tzinfo
+
+
+def local_to_utc_candidates(dt, tz):
+    """Convert a naive local datetime to naive UTC candidate(s), handling DST fallback."""
+    out = []
+    for fold in (0, 1):
+        u = dt.replace(tzinfo=tz, fold=fold).astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        if u not in out:
+            out.append(u)
+    return out
 
 
 def parse_ts(value):
@@ -121,6 +161,7 @@ def main():
               lib.execute("select book, val from identifiers where lower(type)='kindle'")}
 
     known = known_asins()
+    tz = get_local_tz()
     imports, recovered = [], 0
     for ts, filename in cwa.execute("select timestamp, filename from cwa_import"):
         t = parse_ts(ts)
@@ -139,26 +180,14 @@ def main():
         print("nothing to correlate (imports=%d books=%d)" % (len(imports), len(books)))
         return
 
-    # Derive the clock offset: for the true pairing every delta is identical, so
-    # the correct offset is overwhelmingly the most common one.
-    deltas = collections.Counter()
-    for t, _a, _k in imports:
-        for _, _, bt in books:
-            d = round((bt - t).total_seconds())
-            if abs(d) <= 86400:
-                deltas[d] += 1
-    if not deltas:
-        print("no plausible clock offset found -- not guessing")
-        return
-    offset, votes = deltas.most_common(1)[0]
-    print("clock offset: %+d s (%.1f h), %d supporting pairs" % (offset, offset / 3600.0, votes))
-
     written = already = ambiguous = unmatched = written_k = 0
     for t, asin, key in sorted(imports, key=lambda r: r[0]):
-        target = t + datetime.timedelta(seconds=offset)
-        near = [(abs((bt - target).total_seconds()), bid, title)
-                for bid, title, bt in books
-                if abs((bt - target).total_seconds()) <= TOLERANCE]
+        targets = local_to_utc_candidates(t, tz)
+        near = []
+        for bid, title, bt in books:
+            delta = min(abs((bt - target).total_seconds()) for target in targets)
+            if delta <= TOLERANCE:
+                near.append((delta, bid, title))
         if not near:
             unmatched += 1
             continue
@@ -186,10 +215,14 @@ def main():
 
         # kindle identifier: the sync key, for every book including ones with
         # no ASIN, so confirmation never depends on a key Calibre lacks.
+        # Upgrade a truncated filename key to the real ASIN if now known.
         if have_k.get(bid) != key:
-            if have_k.get(bid):
+            cur_k = have_k.get(bid)
+            if cur_k and not asin and re.match(r"^B[A-Z0-9]{9}$", cur_k):
+                pass
+            elif cur_k and not (asin and cur_k.startswith("new_")):
                 print("  ! book %s already keyed %s, refusing %s"
-                      % (bid, have_k[bid][:30], key[:30]))
+                      % (bid, cur_k[:30], key[:30]))
             else:
                 print("  %s kindle=%-24s -> id=%-4s %s"
                       % ("DRY" if DRY else "set", key[:24], bid, title[:32]))

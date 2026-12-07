@@ -1011,6 +1011,15 @@ handle_one_book() {   # $1 = asin
     if up_known "$zip"; then
         flog "SENT TO $DEST_UC: already sent"
     else
+        if [ "$BACKEND" = cwa ] && [ "${FORCE_UP:-0}" != 1 ]; then
+            _hb_n=$(st_get "$(key_of "$zip")" tries 2>/dev/null)
+            case "$_hb_n" in ''|*[!0-9]*) _hb_n=0 ;; esac
+            if [ "${_hb_n:-0}" -ge "$MAX_RETRIES" ]; then
+                flog "NOT SENT: sent ${_hb_n} times, Calibre never confirmed it"
+                st_set "$a" stage=failed "note=sent ${_hb_n}x, not confirmed by Calibre"
+                return 1
+            fi
+        fi
         QUIET_UP=1
         if upload_one "$zip"; then
             st_set "$a" stage=uploaded note=-
@@ -3214,8 +3223,8 @@ view_log() {
 # (option 3, or the screens that display them) rather than at startup.
 refresh_state() {
     if [ "$BACKEND" = cwa ]; then
-        # A real login, not just "the port answers".
-        if cwa_login; then state_set CWA_LINK ok; RCV_STATE=ok
+        # Verify an authenticated session, reusing CWA_JAR instead of logging in fresh every minute.
+        if cwa_check; then state_set CWA_LINK ok; RCV_STATE=ok
         else state_set CWA_LINK "${CWA_ERR:-?}"; RCV_STATE="error ${CWA_ERR:-?}"; fi
     elif curl -sS --max-time 6 "$RECEIVER/healthz" >/dev/null 2>&1 </dev/null; then RCV_STATE=ok; else RCV_STATE=DOWN; fi
     WANTED_N=$(n_wanted)

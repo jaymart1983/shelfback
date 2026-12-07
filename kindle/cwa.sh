@@ -119,17 +119,26 @@ cwa_login() {
 cwa_get() {   # $1 = path, $2 = output file
     for _cg_try in 1 2; do
         [ -s "$CWA_JAR" ] || cwa_login || return 1
-        _cg_c=$(curl -sS --max-time 30 -b "$CWA_JAR" -c "$CWA_JAR" -o "$2" \
+        _cg_j="$CWA_JAR.get.$$"
+        _cg_c=$(curl -sS --max-time 30 -b "$CWA_JAR" -c "$_cg_j" -o "$2" \
                   -w '%{http_code} %{redirect_url}' "$CWA_URL$1" </dev/null 2>/dev/null)
         _cg_rc=$?
-        if [ "$_cg_rc" -ne 0 ]; then CWA_ERR="curl $_cg_rc"; return 1; fi
+        if [ "$_cg_rc" -ne 0 ]; then rm -f "$_cg_j"; CWA_ERR="curl $_cg_rc"; return 1; fi
         case "$_cg_c" in
-            200*)             CWA_ERR=""; return 0 ;;
-            302*/login*|401*) rm -f "$CWA_JAR"; CWA_ERR="login" ;;    # session gone: once more
-            *)                CWA_ERR="${_cg_c%% *}"; return 1 ;;
+            200*)             [ -s "$_cg_j" ] && mv "$_cg_j" "$CWA_JAR" || rm -f "$_cg_j"
+                              CWA_ERR=""; return 0 ;;
+            302*/login*|401*) rm -f "$_cg_j" "$CWA_JAR"; CWA_ERR="login" ;;    # session gone: once more
+            *)                rm -f "$_cg_j"; CWA_ERR="${_cg_c%% *}"; return 1 ;;
         esac
     done
     return 1
+}
+
+# Verify CWA is reachable and our session is accepted, reusing CWA_JAR instead
+# of forcing a brand-new login (and DB session/activity rows) on every poll.
+cwa_check() {
+    cwa_load_conf
+    cwa_get "/me" /dev/null
 }
 
 # "192.168.1.211:8083 (Connected)" or "... (Error 503)" for the status panel.
@@ -278,13 +287,40 @@ cwa_held_recent() {   # $1 = ASIN
 }
 
 # ---------------- upload ----------------
+# CWA prepends new_<uid>_YYYYMMDD_HHMMSS_ffffff_ (~29 chars) and truncates
+# logged filenames at 142 chars, which clips the _<ASIN> off long titles.
+# Shorten the title portion to keep the whole name <= 96 chars while preserving
+# the trailing _<ASIN>[_sample] and extension intact.
+cwa_upload_name() {   # $1 = basename
+    _un_n=$1
+    [ "${#_un_n}" -le 96 ] && { printf '%s' "$_un_n"; return; }
+    _un_ext=""
+    case "$_un_n" in
+        *.kfx-zip) _un_ext=".kfx-zip"; _un_stem=${_un_n%.kfx-zip} ;;
+        *.*)       _un_ext=".${_un_n##*.}"; _un_stem=${_un_n%.*} ;;
+        *)         _un_stem=$_un_n ;;
+    esac
+    _un_suf=$(printf '%s' "$_un_stem" | sed -n 's/.*\(_B[A-Z0-9]\{9\}\(_sample\)\{0,1\}\)$/\1/p')
+    if [ -n "$_un_suf" ]; then
+        _un_pre=${_un_stem%"$_un_suf"}
+        _un_max=$((96 - ${#_un_suf} - ${#_un_ext}))
+        [ "$_un_max" -lt 1 ] && _un_max=1
+        _un_pre=$(printf '%s' "$_un_pre" | cut -c1-"$_un_max")
+        printf '%s%s%s' "$_un_pre" "$_un_suf" "$_un_ext"
+    else
+        _un_max=$((96 - ${#_un_ext}))
+        [ "$_un_max" -lt 1 ] && _un_max=1
+        printf '%s%s' "$(printf '%s' "$_un_stem" | cut -c1-"$_un_max")" "$_un_ext"
+    fi
+}
+
 # POST /upload as the logged-in user. CWA writes the file into its ingest folder
 # as new_<user>_<time>_<name>, so the ASIN at the end of the name survives for
 # backfill-asins. The CSRF token comes from any logged-in page; success is a
 # JSON redirect to /tasks, a rejected file redirects to / instead.
 cwa_upload() {   # $1 = file
     cwa_load_conf
-    _cu_f=$1; _cu_n=$(basename "$1")
+    _cu_f=$1; _cu_n=$(cwa_upload_name "$(basename "$1")")
     for _cu_try in 1 2; do
         cwa_get "/" "$CWA_TMP/cwa-home.$$" || { rm -f "$CWA_TMP/cwa-home.$$"; CWA_LAST="not logged in"; return 1; }
         _cu_t=$(cwa_token "$CWA_TMP/cwa-home.$$"); rm -f "$CWA_TMP/cwa-home.$$"
