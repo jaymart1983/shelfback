@@ -31,59 +31,66 @@ Nothing sits in between. The Kindle talks to Calibre directly.
 Books that arrive as AZW3 rather than KFX go the same way; they are a single
 file, so there is nothing to piece together.
 
+## How it fits in the stack
+
+```text
+Kindle (shelfback) ──▶ Calibre-Web Automated ──▶ Bluecarrel app (Android) ──▶ Xteink X4 Pro (Bluecarrel firmware)
+```
+
+Shelfback handles the **Kindle → Calibre-Web Automated** leg. Once a book lands in your Calibre library, you can read it anywhere — including syncing it over Bluetooth to an **Xteink X4 Pro** via the [Bluecarrel app](https://github.com/jaymart1983/bluecarrel-app) and [Bluecarrel firmware](https://github.com/jaymart1983/bluecarrel-firmware).
+
 ## What you need
 
-| Where | What |
-|---|---|
-| Kindle | A jailbroken Kindle with `kterm` and the `kfxdedrm` scriptlet at `/mnt/us/extensions/kfxdedrm-scriptlet`. [KUAL][kual] is optional -- see [two ways in](#two-ways-in). |
-| Server | [Calibre-Web Automated][cwa] in Docker, with the **KFX Input** plugin (and **DeDRM** if you want the fallback). |
-| Server | Anything that runs cron and can `docker exec` into that container. Written on Unraid; nothing depends on Unraid itself. |
-| Calibre-Web | A user account for the Kindle with **upload**, **download** and **view** permissions. It does not need to be an admin. |
-
-The Kindle needs `curl` (any recent firmware has it) and about 1 GB free for
-books in flight.
+| Where | What | How to check / get it |
+|---|---|---|
+| Kindle | A jailbroken Kindle (`curl` is built into recent firmwares) with about 1 GB free for books in flight. | See the [Kindle Modding Wiki][kindle-modding] (e.g. WinterBreak / LanguageBreak depending on firmware). |
+| Kindle | **`kterm`** (terminal emulator) and **`kfxdedrm-scriptlet`** installed at `/mnt/us/extensions/kfxdedrm-scriptlet`. [KUAL][kual] is optional — see [two ways in](#two-ways-in). | Verify `/mnt/us/extensions/kterm` and `/mnt/us/extensions/kfxdedrm-scriptlet` exist when mounted over USB. |
+| Server | [Calibre-Web Automated][cwa] running in Docker with the **KFX Input** Calibre plugin installed (and **DeDRM** if you want a fallback). | In CWA, open **Admin → CWA Settings** or check `docker exec calibre-web-automated calibre-customize -l` for `KFX Input`. |
+| Server | A host with `cron` that can `docker exec` into the CWA container. Written on Unraid; nothing depends on Unraid itself. | `docker ps` should show your CWA container (default name `calibre-web-automated`). |
+| Calibre-Web | A dedicated non-admin user account for the Kindle with **Upload**, **Download**, and **View** permissions. | In CWA: **Admin → Users → Add User**. |
 
 ## Install
 
-### On the Kindle
+### 1. On the Kindle
+
+Plug the Kindle into your computer over USB, then deploy from a checkout (works on macOS and Linux):
 
 ```sh
-# from a checkout, with the Kindle mounted over USB
-kindle/deploy.sh    # copies the scripts, installs the launcher, stamps a build number
+git clone https://github.com/jaymart1983/shelfback.git
+cd shelfback
+
+# Auto-detects /Volumes/Kindle, /media/$USER/Kindle, /run/media/$USER/Kindle, /mnt/kindle.
+# Pass KINDLE=/path/to/Kindle if mounted elsewhere.
+kindle/deploy.sh
 ```
 
-That installs both ways in, whether or not you have KUAL.
+`deploy.sh` creates `extensions/kfx-sync/` automatically, syntax-checks the shell scripts, stamps a build number, copies the files, and installs both the scriptlet launcher (`documents/00 KFX Sync.sh`) and KUAL entry (`menu.json`).
 
-Then create two files in `/mnt/us/extensions/kfx-sync/`:
+Next, create two config files inside `extensions/kfx-sync/` on the mounted Kindle (which the Kindle sees as `/mnt/us/extensions/kfx-sync/`):
 
-`config` -- see [kindle/config.example](kindle/config.example):
+1. `config` — copy from [kindle/config.example](kindle/config.example):
 
-```sh
-BACKEND=cwa
-```
+   ```sh
+   BACKEND=cwa
+   ```
 
-`cwa.conf` -- your Calibre-Web address and login, see
-[kindle/cwa.conf.example](kindle/cwa.conf.example):
+2. `cwa.conf` — copy from [kindle/cwa.conf.example](kindle/cwa.conf.example) with your Calibre-Web address and the dedicated Kindle account:
 
-```sh
-CWA_URL='http://192.168.1.10:8083'
-CWA_USER='kindle@example.net'
-CWA_PASS='...'
-```
+   ```sh
+   CWA_URL='http://192.168.1.10:8083'
+   CWA_USER='kindle@example.net'
+   CWA_PASS='...'
+   ```
 
-`cwa.conf` is plain text on the Kindle's USB storage: anyone who mounts the
-Kindle can read it. Use an account that can upload books and nothing else.
+   `cwa.conf` is plain text on the Kindle's USB storage: anyone who mounts the Kindle can read it. Use a non-admin account that can upload books and nothing else. (You can also edit these on the device later via **Settings → Calibre login**.)
 
-Then the boot hook, which is what lets you forget about all of this: it starts
-the background sync at every framework start, so a reboot brings it back and
-you never have to open the menu to make a book arrive.
+Eject the Kindle, then open **`kterm`** (or connect over SSH) and install the boot hook so the background sync starts automatically on every reboot:
 
 ```sh
 sh /mnt/us/extensions/kfx-sync/install-boot-hook.sh
 ```
 
-Then open **KFX Sync**. The top right shows the build number; the first line
-shows whether Calibre is reachable.
+Finally, open **KFX Sync** (either by tapping the **00 KFX Sync** book in your library or via KUAL). The top right shows the build number; the first line shows whether Calibre is reachable (`calibre: ok`).
 
 #### Two ways in
 
@@ -101,22 +108,42 @@ depends on the other:
 Both start the same `launch.sh`. A Kindle with no KUAL loses nothing, and
 `menu.json` is just an unread file there.
 
-### On the server
+### 2. On the server
 
-Copy `unraid/*` somewhere the host can run them (they `docker exec` into the
-CWA container) and add them to cron:
+Copy the entire `unraid/` directory anywhere on the Docker host (for example `/opt/shelfback` or `/mnt/user/appdata/shelfback`) and make the wrapper scripts executable:
+
+```sh
+mkdir -p /opt/shelfback
+cp unraid/* /opt/shelfback/
+chmod +x /opt/shelfback/*.sh
+```
+
+Each `.sh` wrapper automatically finds its matching `.py` file in the same directory and defaults to container name `CT=calibre-web-automated`. If your CWA container has a different name, prefix the command with `CT=your-container-name`.
+
+Test them once by hand before scheduling cron:
+
+```sh
+/opt/shelfback/backfill-asins.sh
+/opt/shelfback/fix-covers.sh
+/opt/shelfback/baseline-jpegs.sh --since 24
+/opt/shelfback/series-from-amazon.sh
+```
+
+Then add them to cron (or Unraid **User Scripts**):
 
 ```cron
-2-59/10 * * * * /path/to/backfill-asins.sh      >/dev/null 2>&1
-5-59/10 * * * * /path/to/fix-covers.sh          >/dev/null 2>&1
-8-59/10 * * * * /path/to/baseline-jpegs.sh --since 24 >/dev/null 2>&1
-3-59/5  * * * * /path/to/series-from-amazon.sh  >/dev/null 2>&1
+2-59/10 * * * * /opt/shelfback/backfill-asins.sh            >/dev/null 2>&1
+5-59/10 * * * * /opt/shelfback/fix-covers.sh                >/dev/null 2>&1
+8-59/10 * * * * /opt/shelfback/baseline-jpegs.sh --since 24 >/dev/null 2>&1
+3-59/5  * * * * /opt/shelfback/series-from-amazon.sh        >/dev/null 2>&1
 ```
 
 **`backfill-asins` is not optional.** Calibre-Web shows a book's Amazon ID only
 when it is stored as an `amazon` identifier, and that identifier is what the
 Kindle checks to know a book arrived. Without it, books are uploaded again and
 again.
+
+> **Using with Bluecarrel / Xteink X4 Pro?** `baseline-jpegs` is especially important: it converts progressive cover JPEGs into baseline JPEGs losslessly so e-ink decoders (including Bluecarrel on the X4 Pro) render sharp covers instead of blurry thumbnails.
 
 ## The server-side jobs
 
@@ -193,14 +220,16 @@ kfx-update.sh status     # what is installed, and is the daemon up
 kfx-update.sh request    # ask a running daemon to check
 ```
 
+By default `kfx-update.sh` pulls from `https://raw.githubusercontent.com/jaymart1983/shelfback/main/kindle`. If you maintain your own fork, set `UPDATE_URL='https://raw.githubusercontent.com/<you>/shelfback/main/kindle'` in `/mnt/us/extensions/kfx-sync/config`.
+
 ### Driving it without a cable
 
 `/mnt/us/extensions/kfx-sync/command` holds **one word**, is read once and
-deleted, and accepts only: `run`, `stop`, `restart-ui`, `update`, `remote-on`,
-`update`. Write it (over SSH or USB) and the daemon acts on it within a tick.
-Nothing in that vocabulary reboots the device or deletes anything: whoever can
-write the file is whoever can already reach the device, which is not a reason to
-trust them with more.
+deleted, and accepts only: `run`, `stop`, `restart-ui`, `update`. Write it
+(over SSH or USB) and the daemon acts on it within a tick. Nothing in that
+vocabulary reboots the device or deletes anything: whoever can write the file
+is whoever can already reach the device, which is not a reason to trust them
+with more.
 
 ## SSH
 
@@ -278,6 +307,7 @@ kindle/      what runs on the Kindle
   cwa.sh             talking to Calibre-Web: login, book list, upload
   deploy.sh          copy to a mounted Kindle, stamping a build number
   install-boot-hook.sh   start the background process after a reboot
+  KFX * Test/Diag/Probe.sh   standalone diagnostic scriptlets (not deployed by deploy.sh)
 unraid/      the cron jobs that tidy the library
 legacy/      receiver.py, the service that used to sit in the middle
 docs/        design notes: what was measured, and what was wrong
@@ -290,5 +320,6 @@ instance. It is not packaged, versioned or tested anywhere else. Read the
 scripts before running them.
 
 [cwa]: https://github.com/crocodilestick/Calibre-Web-Automated
+[kindle-modding]: https://kindlemodding.org/
 [kual]: https://www.mobileread.com/forums/showthread.php?t=203326
 [scriptlet]: https://www.mobileread.com/forums/showthread.php?t=323568

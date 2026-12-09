@@ -2,9 +2,10 @@
 # Publish the list of ASINs Calibre genuinely holds, so the Kindle can safely
 # delete its local copies. Written to the books share where the receiver can
 # serve it. Strict by design -- see confirmed-asins.py.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CT=${CT:-calibre-web-automated}
 BOOKS=${BOOKS:-/mnt/remotes/main-share/Books/calibre}
-SCRIPT=${SCRIPT:-/mnt/main/data/book-receiver/confirmed-asins.py}
+SCRIPT=${SCRIPT:-$SCRIPT_DIR/confirmed-asins.py}
 TAG=confirmed-asins
 
 docker ps --format '{{.Names}}' | grep -qx "$CT" || { logger -t "$TAG" -- "$CT not running"; exit 1; }

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Record ASINs as native Calibre identifiers for anything newly ingested.
 # Runs inside the CWA container -- the library, cwa.db and python all live there.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CT=${CT:-calibre-web-automated}
-SCRIPT=${SCRIPT:-/mnt/main/data/book-receiver/backfill-asins.py}
+SCRIPT=${SCRIPT:-$SCRIPT_DIR/backfill-asins.py}
 TAG=backfill-asins
 
 docker ps --format '{{.Names}}' | grep -qx "$CT" || {
