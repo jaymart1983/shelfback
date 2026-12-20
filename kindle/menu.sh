@@ -35,7 +35,7 @@ RUNNER=${RUNNER:-$DEDRM_BASE/bin/run_cmd.sh}
 DOCS=${DOCS:-/mnt/us/documents}
 OUT=${OUT:-/mnt/us/dedrm}
 ITEMS=${ITEMS:-/mnt/us/documents/Downloads/Items01}
-RECEIVER=${RECEIVER:-http://192.168.1.211:8086}
+RECEIVER=${RECEIVER:-http://192.168.1.10:8086}
 TOKEN=${TOKEN:-}
 MAX_RETRIES=${MAX_RETRIES:-3}
 PURGE_AFTER_UPLOAD=${PURGE_AFTER_UPLOAD:-0}
@@ -2640,7 +2640,7 @@ calibre_login_menu() {
         printf ' > '
         read _cm 2>/dev/null || return 0
         case "$_cm" in
-            1) printf '\n  new address, e.g. http://192.168.1.211:8083\n  [enter] keeps the current one\n  > '
+            1) printf '\n  new address, e.g. https://books.example.com or http://192.168.1.10:8083\n  [enter] keeps the current one\n  > '
                read -r _cv 2>/dev/null
                _cv=$(printf '%s' "$_cv" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
                case "$_cv" in

@@ -25,7 +25,7 @@
 # told it failed. Nothing here ever publishes a partial answer.
 
 CWA_CONF=${CWA_CONF:-/mnt/us/extensions/kfx-sync/cwa.conf}
-CWA_URL_DEFAULT=http://192.168.1.211:8083
+CWA_URL_DEFAULT=http://192.168.1.10:8083
 
 # Address and login come from cwa.conf, which Settings can rewrite while the
 # daemon is running -- so read it again before anything that talks to CWA,

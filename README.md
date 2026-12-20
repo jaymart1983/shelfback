@@ -77,7 +77,7 @@ Next, create two config files inside `extensions/kfx-sync/` on the mounted Kindl
 2. `cwa.conf` — copy from [kindle/cwa.conf.example](kindle/cwa.conf.example) with your Calibre-Web address and the dedicated Kindle account:
 
    ```sh
-   CWA_URL='http://192.168.1.10:8083'
+   CWA_URL='https://books.example.com'   # or LAN HTTP, e.g. http://192.168.1.10:8083
    CWA_USER='kindle@example.net'
    CWA_PASS='...'
    ```

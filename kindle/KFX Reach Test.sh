@@ -12,7 +12,7 @@
 # If this Kindle can open a connection TO the laptop while the laptop cannot
 # open one to the Kindle, that is the answer, and it is a setting on the
 # access point rather than anything this project can fix.
-HOST=${1:-192.168.1.129}
+HOST=${1:-192.168.1.10}
 PORT=${2:-9999}
 
 echo
