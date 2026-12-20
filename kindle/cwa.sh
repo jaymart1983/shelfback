@@ -141,7 +141,7 @@ cwa_check() {
     cwa_get "/me" /dev/null
 }
 
-# "192.168.1.211:8083 (Connected)" or "... (Error 503)" for the status panel.
+# "192.168.1.10:8083 (Connected)" or "... (Error 503)" for the status panel.
 # $1 = "ok" or an error from CWA_ERR.
 cwa_link_text() {
     _lt_u=${CWA_URL#http://}; _lt_u=${_lt_u#https://}

@@ -35,14 +35,23 @@ for f in menu.sh cwa.sh state.sh kfx-daemon.sh kfx-update.sh launch.sh kual-stat
 done
 
 grep -q '^KFX_BUILD=' "$HERE/menu.sh" || { echo "menu.sh has no KFX_BUILD line"; exit 1; }
-sed -i '' "s/^KFX_BUILD=.*/KFX_BUILD=$BUILD   # published by publish.sh/" "$HERE/menu.sh"
+sed "s/^KFX_BUILD=.*/KFX_BUILD=$BUILD   # published by publish.sh/" "$HERE/menu.sh" > "$HERE/menu.sh.tmp.$$" \
+    && mv "$HERE/menu.sh.tmp.$$" "$HERE/menu.sh"
+chmod +x "$HERE/menu.sh"
 sh -n "$HERE/menu.sh" || { echo "stamping broke menu.sh"; exit 1; }
 printf '%s\n' "$BUILD" > "$HERE/VERSION"
 
 # Regenerate checksums over the MANIFEST files, after stamping.
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1"
+    else
+        shasum -a 256 "$1"
+    fi
+}
 : > "$HERE/SHA256SUMS"
 while read -r _mf; do case "$_mf" in ""|\#*) continue ;; esac
-    ( cd "$HERE" && shasum -a 256 "$_mf" ) >> "$HERE/SHA256SUMS"
+    ( cd "$HERE" && sha256_file "$_mf" ) >> "$HERE/SHA256SUMS"
 done < "$HERE/MANIFEST"
 
 # The check the device will make, made here first.
